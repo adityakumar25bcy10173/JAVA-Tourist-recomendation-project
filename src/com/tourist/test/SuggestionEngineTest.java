@@ -36,6 +36,8 @@ public class SuggestionEngineTest {
         testStrictBudgetExclusion();
         testTripCostEstimatorCalculations();
         testSearchByQuery();
+        testNullPreferencesAndCandidates();
+        testNullSearchFieldsAreSafe();
         testWishlistPersistence();
 
         System.out.println("\n=================================================");
@@ -163,6 +165,27 @@ public class SuggestionEngineTest {
 
         List<Place> safari = repo.search("safari");
         assertTrue("Search 'safari' returns safari destinations", !safari.isEmpty());
+    }
+
+    private static void testNullPreferencesAndCandidates() {
+        PlaceRepository repo = new PlaceRepository();
+        SuggestionEngine engine = new SuggestionEngine();
+        List<Place> candidates = new java.util.ArrayList<>();
+        candidates.add(null);
+        candidates.addAll(repo.getAllPlaces());
+
+        List<RecommendationResult> results = engine.recommend(null, candidates);
+        assertTrue("Null preferences use general recommendation defaults", !results.isEmpty());
+    }
+
+    private static void testNullSearchFieldsAreSafe() {
+        SuggestionEngine engine = new SuggestionEngine();
+        UserPreference pref = new UserPreference();
+        pref.setDestinationQuery("some destination");
+        Place incomplete = new Place();
+
+        List<RecommendationResult> results = engine.recommend(pref, java.util.Arrays.asList(null, incomplete));
+        assertTrue("Null place fields are safely ignored during text filtering", results.isEmpty());
     }
 
     private static void testWishlistPersistence() {
