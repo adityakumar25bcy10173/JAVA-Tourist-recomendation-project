@@ -11,6 +11,7 @@ import com.tourist.model.UserPreference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Intelligent recommendation engine that scores tourist places based on
@@ -35,31 +36,37 @@ public class SuggestionEngine {
             return Collections.emptyList();
         }
 
+        UserPreference effectivePrefs = prefs == null ? new UserPreference() : prefs;
+        String query = effectivePrefs.getDestinationQuery();
+        query = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+
         List<RecommendationResult> results = new ArrayList<>();
 
         for (Place place : candidates) {
-            // Apply text query filter if specified
-            if (prefs.getDestinationQuery() != null && !prefs.getDestinationQuery().trim().isEmpty()) {
-                String q = prefs.getDestinationQuery().trim().toLowerCase();
-                boolean matchesName = place.getName().toLowerCase().contains(q);
-                boolean matchesCountry = place.getCountry().toLowerCase().contains(q);
-                boolean matchesRegion = place.getStateOrRegion() != null && place.getStateOrRegion().toLowerCase().contains(q);
-                boolean matchesAttraction = place.getTopAttractions().stream().anyMatch(a -> a.toLowerCase().contains(q));
-
-                if (!matchesName && !matchesCountry && !matchesRegion && !matchesAttraction) {
-                    continue; // Skip if text search filter doesn't match
-                }
+            if (place == null) {
+                continue;
             }
 
-            // If strict budget is enabled and daily cost exceeds max budget, skip
-            if (prefs.isStrictBudget() && prefs.getMaxDailyBudgetUSD() != null) {
-                if (place.getEstimatedDailyCostUSD() > prefs.getMaxDailyBudgetUSD()) {
+            if (!query.isEmpty()) {
+                boolean matchesName = containsIgnoreCase(place.getName(), query);
+                boolean matchesCountry = containsIgnoreCase(place.getCountry(), query);
+                boolean matchesRegion = containsIgnoreCase(place.getStateOrRegion(), query);
+                boolean matchesAttraction = place.getTopAttractions().stream()
+                        .filter(attraction -> attraction != null)
+                        .anyMatch(attraction -> containsIgnoreCase(attraction, query));
+
+                if (!matchesName && !matchesCountry && !matchesRegion && !matchesAttraction) {
                     continue;
                 }
             }
 
-            RecommendationResult result = scorePlace(prefs, place);
-            // Only include places that have at least some relevance (e.g. > 20% match)
+            if (effectivePrefs.isStrictBudget() && effectivePrefs.getMaxDailyBudgetUSD() != null) {
+                if (place.getEstimatedDailyCostUSD() > effectivePrefs.getMaxDailyBudgetUSD()) {
+                    continue;
+                }
+            }
+
+            RecommendationResult result = scorePlace(effectivePrefs, place);
             if (result.getMatchPercentage() >= 20.0) {
                 results.add(result);
             }
@@ -69,10 +76,21 @@ public class SuggestionEngine {
         return results;
     }
 
+    private boolean containsIgnoreCase(String value, String query) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(query);
+    }
+
     /**
      * Computes the match score and attaches granular explanations and cautions.
      */
     public RecommendationResult scorePlace(UserPreference prefs, Place place) {
+        if (prefs == null) {
+            throw new IllegalArgumentException("User preferences must not be null.");
+        }
+        if (place == null) {
+            throw new IllegalArgumentException("Place must not be null.");
+        }
+
         double categoryScore = evaluateCategory(prefs, place);
         double budgetScore = evaluateBudget(prefs, place);
         double seasonScore = evaluateSeason(prefs, place);
@@ -82,7 +100,8 @@ public class SuggestionEngine {
         double totalScore = categoryScore + budgetScore + seasonScore + companionScore + durationScore;
 
         // Add subtle rating bonus (e.g., 4.9 rating adds ~2-3 points)
-        double ratingBonus = (place.getRating() / 5.0) * 3.0;
+        double normalizedRating = Math.max(0.0, Math.min(5.0, place.getRating()));
+        double ratingBonus = (normalizedRating / 5.0) * 3.0;
         totalScore = Math.min(100.0, Math.max(0.0, totalScore + ratingBonus));
 
         RecommendationResult result = new RecommendationResult(place, totalScore);
